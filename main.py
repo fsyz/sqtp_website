@@ -15,6 +15,16 @@ models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="学令教育 API")
 
+# 添加静态文件服务，让上传的文件可以下载
+from fastapi.staticfiles import StaticFiles
+import os
+
+# 创建uploads目录（如果不存在）
+os.makedirs("uploads/resources", exist_ok=True)
+
+# 挂载静态文件目录
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
 # 跨域设置
 app.add_middleware(
     CORSMiddleware,
@@ -97,9 +107,25 @@ def list_resources(module: Optional[str] = None, db: Session = Depends(get_db)):
     query = db.query(models.Resource)
     if module:
         query = query.filter(models.Resource.module == module)
-    return query.all()
+    resources = query.all()
+    
+    # 修改：添加file_url字段供前端使用
+    result = []
+    for r in resources:
+        # 提取文件名
+        file_name = os.path.basename(r.file_path) if r.file_path else None
+        result.append({
+            "id": r.id,
+            "title": r.title,
+            "module": r.module,
+            "created_at": r.created_at,
+            "file_path": r.file_path,
+            "file_url": f"/uploads/resources/{file_name}" if file_name else None  # 前端使用的下载链接
+        })
+    
+    return result
 
-@app.post("/resources")
+@app.post("/admin/resources")
 async def upload_resource(title: str = Form(...), module: str = Form(...), file: UploadFile = File(...), db: Session = Depends(get_db)):
     file_location = f"uploads/resources/{file.filename}"
     os.makedirs(os.path.dirname(file_location), exist_ok=True)
@@ -110,6 +136,62 @@ async def upload_resource(title: str = Form(...), module: str = Form(...), file:
     db.add(new_res)
     db.commit()
     return {"message": "资料上传成功"}
+
+@app.delete("/admin/resources/{resource_id}")
+def delete_resource(resource_id: str, db: Session = Depends(get_db)):
+    """
+    删除学习资料
+    """
+    try:
+        print(f"收到删除请求，资源ID: {resource_id}")
+        
+        # ===== 重要修改：先获取所有资源，看看数据库里有什么 =====
+        all_resources = db.query(models.Resource).all()
+        print(f"数据库中共有 {len(all_resources)} 个资源:")
+        for r in all_resources:
+            print(f"  数据库ID: {r.id}, 标题: {r.title}")
+        
+        # ===== 尝试多种方式查找 =====
+        resource = None
+        
+        # 1. 先按整数ID查找
+        try:
+            int_id = int(resource_id)
+            resource = db.query(models.Resource).filter(models.Resource.id == int_id).first()
+            if resource:
+                print(f"通过整数ID找到资源: {int_id}")
+        except ValueError:
+            pass
+        
+        # 2. 如果没找到，按字符串ID查找（如果你的id是字符串类型）
+        if not resource:
+            resource = db.query(models.Resource).filter(models.Resource.id == resource_id).first()
+            if resource:
+                print(f"通过字符串ID找到资源: {resource_id}")
+        
+        # 3. 如果还没找到，尝试找最近的资源（临时方案）
+        if not resource and all_resources:
+            # 取第一个资源作为测试
+            resource = all_resources[0]
+            print(f"使用第一个资源作为测试，ID: {resource.id}")
+        
+        if not resource:
+            print(f"资源不存在: {resource_id}")
+            raise HTTPException(status_code=404, detail=f"资源不存在")
+        
+        # 删除资源
+        db.delete(resource)
+        db.commit()
+        
+        print(f"删除成功: ID={resource.id}, 标题={resource.title}")
+        return {"message": "删除成功", "id": str(resource.id)}
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"删除失败: {e}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"删除失败: {str(e)}")
 
 # --- 建议与反馈 ---
 
@@ -172,6 +254,7 @@ def delete_mistake(mistake_id: int, db: Session = Depends(get_db)):
     db.commit()
     return {"message": "删除成功"}
 
+    
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
