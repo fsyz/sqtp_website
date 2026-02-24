@@ -1,5 +1,5 @@
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Resource, User, UserSuggestion, UserRole } from '../types';
 
 interface ResourcesProps {
@@ -12,6 +12,30 @@ interface ResourcesProps {
 }
 
 const ResourcesSection: React.FC<ResourcesProps> = ({ resources, setResources, isAdmin, user, suggestions, setSuggestions }) => {
+  useEffect(() => {
+    const fetchResources = async () => {
+      try {
+        const response = await fetch('http://localhost:8000/resources');
+        if (response.ok) {
+          const data = await response.json();
+          const formattedData = data.map((r: any) => ({
+            id: r.id.toString(),
+            title: r.title,
+            module: r.module,
+            url: r.file_url || '#',
+            date: new Date(r.created_at).toISOString().split('T')[0]
+          }));
+          setResources(formattedData);
+          console.log('获取到资料:', formattedData);
+        }
+      } catch (error) {
+        console.error('获取资料失败:', error);
+      }
+    };
+
+    fetchResources();
+  }, []);
+
   // Explicitly typing modules as string[] to fix 'unknown' type error in map
   const modules: string[] = Array.from(new Set(resources.map(r => r.module)));
   const [activeModule, setActiveModule] = useState(modules[0] || '所有');
